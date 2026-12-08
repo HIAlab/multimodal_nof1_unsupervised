@@ -1,14 +1,14 @@
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, DataLoader
 from PIL import Image
 from tqdm import tqdm
 import numpy as np
 import torch.nn as nn
 from src.AE import AutoEncoder
-from src.ImageDataset import ImageDataset
+from src.ImageDataset import create_trial_data_loaders, read_simulation_study, select_trials_with_legacy_labels
 from src.AE_utils import default_trans, non_trans
 from src.config_utils import load_config
 
@@ -35,11 +35,14 @@ class AnalyzeStudyAE():
     csv_file: metadata file of images
     
     '''
-    def __init__(self, data_path, output_dir, split_number, ids_to_keep,treatment_column, target_column, csv_file="study.csv"):
+    def __init__(self, data_path, output_dir, split_number, ids_to_keep,treatment_column, target_column, csv_file="study.csv", *, direct_simulation=False):
         self.output_dir = output_dir
         self.data_path = data_path
         self.split_number = split_number
-        self.study_df = self._read_study_params(csv_file,ids_to_keep)
+        self.study_df = (
+            read_simulation_study(data_path, csv_file, ids_to_keep) if direct_simulation
+            else self._read_study_params(csv_file, ids_to_keep)
+        )
         self.treatment_column = treatment_column
         self.target_column = target_column
 
@@ -81,32 +84,15 @@ class AnalyzeStudyAE():
                     sim_df["ImageId"] = ""
                 sim_df = sim_df.sort_values(["Id","ImageId"])
             sim_df = sim_df.reset_index(drop=True)        
-        else:
+        elif not yaml_params.get("USE_METADATA_IMAGE_PATHS", False):
             sim_df["Path"] = f"{self.data_path}/images" 
 
-        df = []
-        
-        ids_to_keep = [x for x in sim_ids if x in ids_to_keep]
-        for i in ids_to_keep: 
-            id_df = sim_df[sim_df["Id"] == i].copy()
-            phases = id_df["Intervention"] 
-            intervention = id_df["Intervention"] == id_df["Intervention"].unique()[0]
+        return select_trials_with_legacy_labels(sim_df, ids_to_keep)
 
-            id_df["phase"] = phases
-            id_df["Intervention"] = intervention
-            df.append(id_df)
-            
-        df = pd.concat(df).sort_values(["Id", "ImageId"])
-        return df.reset_index(drop=True)
-
-    def create_data_loader(self, batch_size):
-        df=self.study_df
-        train_dataset = ImageDataset(df.copy(), default_trans)
-        data_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-
-        val_dataset = ImageDataset(df.copy(), non_trans)
-        val_data_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
-        return data_loader, val_data_loader
+    def create_data_loader(self, batch_size, train_fraction=0.9):
+        return create_trial_data_loaders(
+            self.study_df, batch_size, default_trans, non_trans, train_fraction
+        )
 
 
     def init_model(self, lr=0.0001):
@@ -117,40 +103,38 @@ class AnalyzeStudyAE():
         return model, optimizer, loss_function, hist
 
 
-    def train_model(self, data_loader, model, n_epochs, optimizer, loss_function,hist_loss=[], cross_validation_factor=0.75):
+    def train_model(self, data_loader, model, n_epochs, optimizer, loss_function,
+                    hist_loss=None, *, val_data_loader=None):
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
         print(f"Training on {device}")
         model.to(device)
 
-        start_epoch = int(len(hist_loss) / len(data_loader))
-        def _step(data, model, bool_train):         
-            inputs = data[0].to(device)
-            # Forward
-            codes, decoded = model(inputs)
-
-            # Backward
-            optimizer.zero_grad()
-            loss = loss_function(decoded, inputs)
-            loss.backward()
-            if bool_train:
+        hist_loss = [] if hist_loss is None else hist_loss
+        start_epoch = max((entry["Epoch"] for entry in hist_loss), default=0)
+        for epoch in range(start_epoch + 1, start_epoch + n_epochs + 1):
+            print(f"Epoch number: {epoch}")
+            model.train()
+            for inputs, _ in data_loader:
+                inputs = inputs.to(device)
+                optimizer.zero_grad()
+                _, decoded = model(inputs)
+                loss = loss_function(decoded, inputs)
+                loss.backward()
                 optimizer.step()
-            return model, loss.item()
+                hist_loss.append({
+                    "Epoch": epoch, "tp": datetime.now(), "loss": loss.item(), "train_valid": "train"
+                })
 
-        for n_ep, epoch in enumerate(range(n_epochs)):
-            print(f"Epoch number: {n_ep}")
-            for i, data in enumerate(data_loader):
-                
-                steps_per_epoch = len(data_loader)
-                bool_train = i <= int(cross_validation_factor *  steps_per_epoch)
-                model, loss = _step(data, model, bool_train)
-                hist_loss.append(
-                    {
-                        "Epoch": epoch + start_epoch +1, 
-                        "tp": datetime.now(),
-                        "loss": loss, 
-                        "train_valid": "train" if bool_train else "valid"})
-                train_losses = [e["loss"] for e in hist_loss[-(i+1):] if e["train_valid"]=="train"]
-                valid_losses = [e["loss"] for e in hist_loss[-(i+1):] if e["train_valid"]=="valid"]
+            if val_data_loader is not None:
+                model.eval()
+                with torch.no_grad():
+                    for inputs, _ in val_data_loader:
+                        inputs = inputs.to(device)
+                        _, decoded = model(inputs)
+                        loss = loss_function(decoded, inputs)
+                        hist_loss.append({
+                            "Epoch": epoch, "tp": datetime.now(), "loss": loss.item(), "train_valid": "valid"
+                        })
 
         torch.save(model, f'{self.output_dir}/.temp_autoencoder_split_{self.split_number}.pth')
         pd.DataFrame(hist_loss).to_csv(f'{self.output_dir}/.temp_hist_split_{self.split_number}.csv')
@@ -159,15 +143,17 @@ class AnalyzeStudyAE():
         return model, hist_loss
 
 
-    def create_embeddings(self):
+    @torch.no_grad()
+    def create_embeddings(self, *, include_images=True):
         # Create empty results
         org_images = []
         res_images = []
         embeddings = []
+        errors = []
         meta_data = []
         # Model to cpu (To have everything on the same device)
         # TODO: Allow GPU
-        self.model.to("cpu")
+        self.model.to("cpu").eval()
 
         
         # Iterate over all images in study_df
@@ -182,20 +168,24 @@ class AnalyzeStudyAE():
              
             # Append results
             meta_data.append({c:row[c] for c in RELEVANT_COLUMNS})
-            org_images.append(img.detach().numpy())
-            res_images.append(_res.detach().numpy())
+            if include_images:
+                org_images.append(img.numpy())
+                res_images.append(_res.numpy())
             embeddings.append(_emb.detach().numpy())
+            errors.append(nn.functional.mse_loss(_res, img).item())
 
         # Concatenate Results
-        all_org_images = np.concatenate(org_images, axis=0)
-        all_reconst_images = np.concatenate(res_images, axis=0)
         all_embeddings = np.concatenate(embeddings, axis=0)
         all_meta_data = pd.DataFrame(meta_data)
         embeddings = pd.DataFrame(all_embeddings, columns=[f"Embedding_{i+1}"for i in range(all_embeddings.shape[1])])
         all_meta_data = all_meta_data.join(embeddings)
         # Create reconstruction error
-        reconstruction_error = ((all_org_images - all_reconst_images)**2).mean(axis=(1,2,3))
-        all_meta_data["Reconstruction Error"] = reconstruction_error
+        all_meta_data["Reconstruction Error"] = errors
         # Save embeddings file
-        all_meta_data.to_csv(f"{self.output_dir}/Embeddings_Meta_{self.split_number}.csv".replace("[","").replace("]",""))
-        return (all_org_images, all_reconst_images, all_meta_data)
+        output_file = Path(self.output_dir) / f"Embeddings_Meta_{self.split_number}.csv"
+        pending_file = output_file.with_suffix(".tmp")
+        all_meta_data.to_csv(pending_file)
+        pending_file.replace(output_file)
+        if include_images:
+            return np.concatenate(org_images), np.concatenate(res_images), all_meta_data
+        return None, None, all_meta_data

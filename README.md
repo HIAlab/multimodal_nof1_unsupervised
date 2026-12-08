@@ -44,6 +44,71 @@ We are using mainly:
 
 A set up tutorial, requirements file oder environment is not specified yet.
 
+### Optional DMMD test
+
+`--dmmd` adds [Kirchler et al.'s DMMDTest](https://github.com/mkirchler/deep-2-sample-test)
+to the configured tests in `code/scripts/calculate_test_results.py`. Add `--onedim`
+for the 1D exports, or use `TESTS_TO_RUN: ["dmmd"]` in a YAML configuration to
+select DMMD alone. Install the upstream package in your analysis environment
+according to its [installation instructions](https://github.com/mkirchler/deep-2-sample-test#installation).
+The upstream requirements are pinned to its original experiment environment.
+
+DMMD passes the exported feature vectors through `torch.nn.Identity()` because
+the CSVs already contain the encoder output. Kirchler et al.'s p-value counts
+strictly larger permuted statistics, without a plus-one adjustment.
+
+### Simulation jobs on the cluster
+
+Submit embeddings and statistical tests separately from the repository root.
+Each command handles one bottleneck dimension and one scenario. Pass
+`strong_effect` or `no_effect` explicitly and choose the input and output directories.
+Existing scenario folders with `study.csv` can go straight to training.
+
+```bash
+export PYTHON_BIN="$HOME/conda3/envs/multimodal/bin/python"
+sbatch code/scripts/run_create_embeddings.sh 64 strong_effect "$STUDY_DIR" "$EMBEDDINGS_DIR"
+```
+
+Here, `STUDY_DIR` is the scenario directory containing `study.csv` (or
+`images/study.csv`). `EMBEDDINGS_DIR` is the exact destination for the CSVs.
+Use `1` for the linear 1D autoencoder and choose a separate destination. The
+array has ten tasks with up to four running at once. Each task uses its
+zero-based array index to select a block. Both models read the same
+`sim_parameters.yaml` for the trial IDs, chunk size, learning rate, ten epochs
+and a batch size of 16. Both use a 90:10 split by trial. Use
+`--config /path/to/parameters.yaml` for another base YAML.
+Completed embedding CSVs are reused when an array is resubmitted.
+
+Once the desired embedding export is complete, submit its tests on their own.
+Choose a fresh results directory for each scenario, dimension and PCA target.
+
+```bash
+sbatch code/scripts/run_calculate_test_results.sh 64 strong_effect \
+  "$EMBEDDINGS_DIR" "$RESULTS_DIR" --radius rad10
+```
+
+Both dimensions run `t-test`, `lmar1`, `scipy` and `dmmd`. For 64D, the first
+three tests default to `PCA1_uni`. Pass `--pca-target PCA1_uni_ind` to test
+the PC1 from the PCA fitted separately per trial. Every 64D analysis saves
+both score columns per image in `pca_scores_64d.csv`. The two columns use a
+PCA per embedding chunk and a PCA per trial, respectively. DMMD uses all 64
+encoder values. The 1D analysis uses `Embedding_1` directly for all four tests.
+
+`test_summary.csv` contains four rows for the selected scenario. The field
+`proportion_p_lt_alpha` divides the number of significant trials by 1,000.
+Missing p-values and trials with constant embeddings are counted separately.
+`pvalues_1d.csv` or `pvalues_64d.csv` contains individual p-values. The analysis
+uses R's `nlme` via `rpy2`, plus the `deeptest` dependencies for DMMD.
+
+For generated ABAB inputs that have only `radius_10/trajectories.csv`, convert
+one scenario first. This writes a new `study.csv` with paths to the original
+images. The converter maps `H0` to `no_effect` and `H1` to `strong_effect`.
+
+```bash
+"$PYTHON_BIN" -B code/scripts/prepare_cluster_simulation.py strong_effect \
+  "$TRAJECTORIES_ROOT" "$STUDY_DIR" --radius rad10
+```
+
 ## Literature
 
 1) Schneider J, Gärtner T, Konigorski S (2023). _Multimodal Outcomes in N-of-1 Trials: Combining Unsupervised Learning and Statistical Inference_. [arXiv:2309.06455](https://doi.org/10.48550/arXiv.2309.06455)

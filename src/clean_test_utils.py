@@ -89,6 +89,7 @@ def prep_embedding_pca_data_for_tests(data_path, emb_file, treatment_column, tar
     
     col_dict = {
         "Id": all_meta_data["Id"].values,
+        "ImageId": all_meta_data["ImageId"],
         "Intervention": all_meta_data["Intervention"].apply(lambda x: x==True),
         "RecErr": all_meta_data["Reconstruction Error"],
         
@@ -110,7 +111,7 @@ def prep_embedding_pca_data_for_tests(data_path, emb_file, treatment_column, tar
         if col in all_meta_data.columns:
             data[col] = all_meta_data[col]
     
-    if target_column == "PCA1_uni":
+    if target_column in ("PCA1_uni", "PCA1_uni_ind"):
         pca_uni = PCA(n_components=components_uni)
         pca_result_uni = pca_uni.fit_transform(all_embeddings).T
         print(f"PCA variance explained: {pca_uni.explained_variance_ratio_}")
@@ -561,17 +562,18 @@ def return_complete_data_and_pcas_from_paths(data_paths,treatment_column,target_
         if current_rad not in pcas.keys():
             pcas[current_rad] = {}
         
-        files = os.listdir(data_path)
-
-        files = [file for file in files if "Embeddings_Meta" in file]
-        files = [file.split(".")[0] for file in files]
+        files = sorted(file.stem for file in Path(data_path).glob("Embeddings_Meta*.csv"))
+        if not files:
+            raise FileNotFoundError(f"No embedding CSVs in {data_path}")
 
         comp_data, _,pca_uni = prep_embedding_pca_data_for_tests(data_path, files[0],treatment_column, target_column)
+        comp_data["embedding_file"] = f"{files[0]}.csv"
         if current_scenario not in pcas[current_rad].keys():
             pcas[current_rad][current_scenario] = []
         pcas[current_rad][current_scenario].append(pca_uni.explained_variance_ratio_)
         for i in files[1:]:
             data, _,pca_uni = prep_embedding_pca_data_for_tests(data_path, f"{i}",treatment_column, target_column)
+            data["embedding_file"] = f"{i}.csv"
             comp_data = pd.concat([comp_data,data])
             pcas[current_rad][current_scenario].append(pca_uni.explained_variance_ratio_)
 

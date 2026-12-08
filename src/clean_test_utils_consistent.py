@@ -1,8 +1,17 @@
 import numpy as np
 import pandas as pd
 
-from src import clean_test_utils as _orig
-from src.clean_test_utils import *  # noqa: F401,F403
+def __getattr__(name):
+    # Keep legacy re-exports available without loading R for a DMMD-only run.
+    if name.startswith("_") and name != "__all__":
+        raise AttributeError(name)
+    from src import clean_test_utils
+
+    if name == "__all__":
+        return sorted(
+            name for name in set(globals()) | set(vars(clean_test_utils)) if not name.startswith("_")
+        )
+    return getattr(clean_test_utils, name)
 
 
 EXPECTED_RESULT_COLUMNS = [
@@ -75,6 +84,8 @@ def _ensure_expected_result_columns(df, default_exception=0):
 
 
 def return_gls_pvalues_for_all_ids(nlme, scrt_dfs, IDs, treatment_columns):
+    from src import clean_test_utils as _orig
+
     base = _orig.rpackages.importr("base")
     fmla_intervention = _orig.Formula("Value ~ Intervention")
     gls_fits = {}
@@ -113,6 +124,8 @@ def get_last_gls_exceptions():
 
 
 def run_scipy_permutation_tests(abab, IDs, treatment_column, target_column):
+    from src import clean_test_utils as _orig
+
     scipy_permutation_tests = {}
     for ID in IDs:
         scipy_permutation_tests[f"{ID}"] = {}
@@ -132,6 +145,8 @@ def run_scipy_permutation_tests(abab, IDs, treatment_column, target_column):
 
 
 def ttest_all_IDs(df, IDs, treatment_column, target_column):
+    from src import clean_test_utils as _orig
+
     res_ttest = {}
     for ID in IDs:
         res_ttest[f"{ID}"] = {}
@@ -172,124 +187,169 @@ def calculate_tests_from_embeddings(
     tests_to_run,
     cols_to_groupby,
     alpha_level,
-    sim
+    sim,
+    *,
+    return_trial_results=False,
+    embeddings_dir=None,
+    pca_scores_path=None,
 ):
+    dmmd_only = set(tests_to_run) == {"dmmd"}
+    if pca_scores_path is not None and (dmmd_only or target_column not in ("PCA1_uni", "PCA1_uni_ind")):
+        raise ValueError("Exporting PCA scores requires a test using PCA1_uni or PCA1_uni_ind.")
+    if not dmmd_only:
+        from src import clean_test_utils as _orig
+
     full_list = []
+    pca_frames = []
 
     for rad in radius:
         for scen in scenarios:
-            if sim == True:
+            if embeddings_dir is not None:
+                path = embeddings_dir
+            elif sim == True:
                 path = f"{prepath}/{rad}_no_drift_white_spots_images_resized/{scen}"
             else:
                 path = prepath
 
-            dataset, _ = _orig.return_complete_data_and_pcas_from_paths(
-                [path], treatment_column, target_column,rad,scen
-            )
-
-            if sim == True:
-                data = dataset[dataset["scenario"] == scen].copy()
-            else:
-                data = dataset.copy()
-            IDs = data.Id.unique()
-            num_phases = data.phase.max()
-            num_obs = int(round(data.groupby("Id").size().unique().mean()))
-            limit = int(num_obs / num_phases)
-
-            data = data.sort_values(["Id", "phase"]).copy()
-
-            split_full_datas = _orig.prep_ftest_data(
-                data,
-                treatment_column=treatment_column,
-                target_column=target_column,
-            )
-
             resultslist = []
+            if not dmmd_only:
+                dataset, _ = _orig.return_complete_data_and_pcas_from_paths(
+                    [path], treatment_column, target_column,rad,scen
+                )
 
-            if "t-test" in tests_to_run:
-                try:
-                    all_ttests = ttest_all_IDs(
-                        split_full_datas,
-                        IDs,
-                        treatment_column,
-                        target_column,
-                    )
-                    resultslist.append(all_ttests)
-                except Exception:
-                    print("t-test failed")
+                if sim == True:
+                    data = dataset[dataset["scenario"] == scen].copy()
+                else:
+                    data = dataset.copy()
+                if pca_scores_path is not None:
+                    columns = ["radius", "scenario", "embedding_file", "Id", "ImageId",
+                               treatment_column, "PCA1_uni", "PCA1_uni_ind"]
+                    pca_frames.append(data[columns])
+                IDs = data.Id.unique()
+                num_phases = data.phase.max()
+                num_obs = int(round(data.groupby("Id").size().unique().mean()))
+                limit = int(num_obs / num_phases)
 
-            scrt, nlme = _orig.prep_rpy2_packages()
-            scrt_dfs = _orig.prep_rpy_dfs(
-                data,
-                IDs,
-                treatment_columns=[treatment_column],
-                target_column=target_column,
-            )
-            if "scrt" in tests_to_run:
-                try:
-                    scrt_pvalues = _orig.return_scrt_pvalues(
-                        scrt,
-                        scrt_dfs,
-                        IDs,
-                        design="ABAB",
-                        limit=limit,
-                    )
-                    resultslist.append(scrt_pvalues)
-                except Exception:
-                    pass
+                data = data.sort_values(["Id", "phase"]).copy()
 
-            if "lmar1" in tests_to_run:
-                try:
-                    gls_pvalues = return_gls_pvalues_for_all_ids(
-                        nlme,
-                        scrt_dfs,
+                split_full_datas = _orig.prep_ftest_data(
+                    data,
+                    treatment_column=treatment_column,
+                    target_column=target_column,
+                )
+
+
+                if "t-test" in tests_to_run:
+                    try:
+                        all_ttests = ttest_all_IDs(
+                            split_full_datas,
+                            IDs,
+                            treatment_column,
+                            target_column,
+                        )
+                        resultslist.append(all_ttests)
+                    except Exception:
+                        print("t-test failed")
+
+                if "scrt" in tests_to_run:
+                    scrt, nlme = _orig.prep_rpy2_packages()
+                elif "lmar1" in tests_to_run:
+                    nlme = _orig.rpackages.importr("nlme")
+                if "scrt" in tests_to_run or "lmar1" in tests_to_run:
+                    scrt_dfs = _orig.prep_rpy_dfs(
+                        data,
                         IDs,
                         treatment_columns=[treatment_column],
+                        target_column=target_column,
                     )
-                    resultslist.append(gls_pvalues)
-                except Exception:
-                    print("lmar1 failed")
+                if "scrt" in tests_to_run:
+                    try:
+                        scrt_pvalues = _orig.return_scrt_pvalues(
+                            scrt,
+                            scrt_dfs,
+                            IDs,
+                            design="ABAB",
+                            limit=limit,
+                        )
+                        resultslist.append(scrt_pvalues)
+                    except Exception:
+                        pass
 
-            if "scipy" in tests_to_run:
-                try:
-                    scipy_permutation_results = run_scipy_permutation_tests(
-                        data,
-                        IDs,
-                        treatment_column,
-                        target_column,
-                    )
-                    resultslist.append(scipy_permutation_results)
-                except Exception:
-                    print("scipy failed")
+                if "lmar1" in tests_to_run:
+                    try:
+                        gls_pvalues = return_gls_pvalues_for_all_ids(
+                            nlme,
+                            scrt_dfs,
+                            IDs,
+                            treatment_columns=[treatment_column],
+                        )
+                        resultslist.append(gls_pvalues)
+                    except Exception:
+                        print("lmar1 failed")
 
-            if "mlx" in tests_to_run:
-                try:
-                    mlxtend_permutation_results = _orig.run_mlxtend_permutation_tests(
-                        data,
-                        IDs,
-                        treatment_column,
-                        target_column,
-                    )
-                    resultslist.append(mlxtend_permutation_results)
-                except Exception:
-                    print("mlx failed")
+                if "scipy" in tests_to_run:
+                    try:
+                        scipy_permutation_results = run_scipy_permutation_tests(
+                            data,
+                            IDs,
+                            treatment_column,
+                            target_column,
+                        )
+                        resultslist.append(scipy_permutation_results)
+                    except Exception:
+                        print("scipy failed")
 
+                if "mlx" in tests_to_run:
+                    try:
+                        mlxtend_permutation_results = _orig.run_mlxtend_permutation_tests(
+                            data,
+                            IDs,
+                            treatment_column,
+                            target_column,
+                        )
+                        resultslist.append(mlxtend_permutation_results)
+                    except Exception:
+                        print("mlx failed")
 
-            all_vals = _orig.get_all_results(IDs, treatment_column, resultslist)
+            if "dmmd" in tests_to_run:
+                from src.dmmd import calculate_dmmd_from_embeddings
+
+                dmmd_results = calculate_dmmd_from_embeddings([path], treatment_column, dimension=64)
+                resultslist.append(dmmd_results)
+
+            if dmmd_only:
+                dmmd_table = pd.DataFrame.from_dict(dmmd_results, orient="index").rename_axis("ID").reset_index()
+            else:
+                all_vals = _orig.get_all_results(IDs, treatment_column, resultslist)
+            if return_trial_results:
+                if dmmd_only:
+                    trial_results = dmmd_table.melt(id_vars="ID", var_name="test")
+                else:
+                    trial_results = pd.DataFrame(all_vals, columns=["ID", "test", "value"])
+                full_list.append(trial_results.assign(radius=rad, scenario=scen))
+                continue
             if sim:
-                all_alpha_vals = _orig.prep_alpha_vals(all_vals)
+                all_alpha_vals = dmmd_table if dmmd_only else _orig.prep_alpha_vals(all_vals)
                 all_alpha_vals["radius"] = rad
                 all_alpha_vals["scenario"] = scen
                 all_alpha_vals.rename(columns={"ttest_results_pvalue": "ttest_results"}, inplace=True)
-                all_alpha_vals = _ensure_expected_result_columns(all_alpha_vals)
+                result_columns = [] if dmmd_only else EXPECTED_RESULT_COLUMNS
+                if not dmmd_only:
+                    all_alpha_vals = _ensure_expected_result_columns(all_alpha_vals)
+                if "dmmd" in tests_to_run:
+                    result_columns = [*result_columns, "dmmd_results"]
     
                 all_alpha_vals_melt = all_alpha_vals.melt(
                     id_vars=["ID", "radius", "scenario"],
-                    value_vars=EXPECTED_RESULT_COLUMNS,
+                    value_vars=result_columns,
                     var_name="test",
                 )
                 
     
+                if "dmmd" in tests_to_run:
+                    missing_dmmd = all_alpha_vals_melt["test"].eq("dmmd_results") & all_alpha_vals_melt["value"].isna()
+                    all_alpha_vals_melt = all_alpha_vals_melt.loc[~missing_dmmd]
+
                 power_and_length_resized = (
                     all_alpha_vals_melt.drop_duplicates()
                     .groupby(list(cols_to_groupby))
@@ -300,8 +360,19 @@ def calculate_tests_from_embeddings(
                 power_and_length_resized.columns = list(cols_to_groupby) + ["power", "length"]
                 full_list.append(power_and_length_resized)
             else:
-                df_all_vals = print_all_test_vals(all_vals,tests_to_run)
+                if dmmd_only:
+                    df_all_vals = dmmd_table
+                elif "dmmd" in tests_to_run:
+                    legacy_vals = [row for row in all_vals if row[1] != "dmmd_results"]
+                    df_all_vals = print_all_test_vals(legacy_vals, tests_to_run)
+                    df_all_vals["dmmd_results"] = df_all_vals["ID"].astype(str).map(
+                        {ident: result["dmmd_results"] for ident, result in dmmd_results.items()}
+                    )
+                else:
+                    df_all_vals = print_all_test_vals(all_vals, tests_to_run)
                 full_list.append(df_all_vals)
 
+    if pca_scores_path is not None:
+        pd.concat(pca_frames, ignore_index=True).to_csv(pca_scores_path, index=False, mode="x")
     full_df = pd.concat(full_list)
     return full_df
