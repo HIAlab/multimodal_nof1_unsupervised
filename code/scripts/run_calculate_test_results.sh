@@ -30,7 +30,8 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
 export MKL_NUM_THREADS="$OMP_NUM_THREADS"
 
-exec srun --cpu-bind=none python -B -u "$PROJECT_DIR/code/scripts/cluster_simulation_tests.py" \
+# Run directly in the single-task batch allocation to avoid a separate Slurm job step.
+exec python -B -u "$PROJECT_DIR/code/scripts/cluster_simulation_tests.py" \
     "$DIMENSION" \
     "$SCENARIO" \
     "$EMBEDDINGS_DIR" \

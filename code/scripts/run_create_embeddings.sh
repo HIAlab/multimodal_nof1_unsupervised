@@ -48,7 +48,8 @@ case "$DIMENSION" in
         ;;
 esac
 
-exec srun --cpu-bind=none python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
+# Run directly in the single-task batch allocation to avoid a separate Slurm job step.
+exec python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
     --config sim \
     --study-dir "$STUDY_DIR" \
     --output-dir "$OUTPUT_DIR" \
