@@ -48,7 +48,7 @@ case "$DIMENSION" in
         ;;
 esac
 
-exec srun python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
+exec srun --cpu-bind=none python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
     --config sim \
     --study-dir "$STUDY_DIR" \
     --output-dir "$OUTPUT_DIR" \
