@@ -1,4 +1,4 @@
-"""Convert one generated ABAB scenario to a study.csv without copying images."""
+"""Check an existing simulation or convert ABAB trajectories to a study.csv."""
 
 import argparse
 from pathlib import Path
@@ -28,7 +28,7 @@ def from_trajectories(source, radius, scenario):
     )
 
 
-def validate(data, scenario):
+def validate_metadata(data, scenario):
     columns = ["Id", "ImageId", "ImageFile", "Path", "Intervention", "Simulated_severity"]
     if data[columns].isna().any().any() or not data["Intervention"].isin((0, 1)).all():
         raise ValueError(f"Missing metadata or invalid intervention values in {scenario}")
@@ -37,6 +37,10 @@ def validate(data, scenario):
             or not trials["ImageId"].nunique().eq(N_OBSERVATIONS).all()
             or not trials["Intervention"].nunique().eq(2).all()):
         raise ValueError(f"{scenario} must contain IDs 0–{N_TRIALS - 1} with {N_OBSERVATIONS} distinct observations and both conditions per trial")
+
+
+def validate(data, scenario):
+    validate_metadata(data, scenario)
     paths = {Path(folder) / name for folder, name in zip(data["Path"], data["ImageFile"])}
     missing = next((path for path in paths if not path.is_file()), None)
     if missing is not None:
@@ -46,10 +50,27 @@ def validate(data, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=SCENARIOS)
-    parser.add_argument("data_root", type=Path, help="Directory with trajectories.csv (or its radius parent)")
-    parser.add_argument("output_dir", type=Path, help="Destination for the new study.csv")
+    parser.add_argument("data_root", type=Path, help="Trajectory directory or existing scenario directory")
+    parser.add_argument("output_dir", type=Path, nargs="?", help="Destination for the new study.csv")
+    parser.add_argument("--check-existing", action="store_true", help="Check trial counts and image paths without writing files")
     parser.add_argument("--radius", default="rad10")
     args = parser.parse_args()
+    if args.check_existing:
+        if args.output_dir is not None:
+            parser.error("--check-existing takes a scenario directory and no output directory")
+        study_dir = args.data_root.resolve(strict=True)
+        from src.config_utils import load_config
+
+        config = load_config("sim")
+        from src.ImageDataset import read_simulation_study
+
+        data = read_simulation_study(study_dir, config["CSV_FILE_SIMULATION"], range(N_TRIALS))
+        validate_metadata(data, args.scenario)
+        print(f"{study_dir}: {N_TRIALS} trials, {len(data)} observations with image files")
+        return
+    if args.output_dir is None:
+        parser.error("output_dir is required when converting trajectories")
+
     radius = args.radius
     if re.fullmatch(r"rad\d+(?:[._]\d+)?", radius) is None:
         parser.error("--radius must be a label such as rad10")

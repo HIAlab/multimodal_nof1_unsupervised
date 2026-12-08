@@ -28,8 +28,28 @@ def read_simulation_study(study_dir, csv_file, ids_to_keep):
     metadata = study_dir / csv_file
     if not metadata.is_file():
         metadata = image_root / csv_file
+    legacy_layout = study_dir.parent.name.endswith("_no_drift_white_spots_images_resized")
+    if legacy_layout and not metadata.is_file():
+        raise FileNotFoundError(
+            f"Missing {csv_file} in {study_dir} or {image_root}; "
+            "use the scenario manifest from the original simulation."
+        )
     data = pd.read_csv(metadata).rename(columns={"Intervention (Boolean)": "Intervention"})
     data = data.loc[data["Id"].isin(ids_to_keep)].copy()
+
+    if legacy_layout:
+        image_root = study_dir / "1"
+        if not image_root.is_dir():
+            raise FileNotFoundError(f"Missing simulation image directory: {image_root}")
+        for name in data["ImageFile"].unique():
+            if not isinstance(name, str) or Path(name).name != name or name in (".", ".."):
+                raise ValueError(f"Expected an image filename in {metadata}, got {name!r}")
+            path = image_root / name
+            if not path.is_file():
+                raise FileNotFoundError(f"Image listed in {metadata} is missing: {path}")
+        data["Path"] = str(image_root)
+        return select_trials_with_legacy_labels(data, ids_to_keep)
+
     if not image_root.is_dir():
         image_root = study_dir
 

@@ -63,14 +63,26 @@ Submit embeddings and statistical tests separately from the repository root.
 Each command handles one bottleneck dimension and one scenario. Pass
 `strong_effect` or `no_effect` explicitly and choose the input and output directories.
 Existing scenario folders with `study.csv` can go straight to training.
+Activate your Conda environment before submitting jobs so Slurm inherits its
+`PATH` and uses its Python.
 
 ```bash
-export PYTHON_BIN="$HOME/conda3/envs/multimodal/bin/python"
+conda activate YOUR_ENV
 sbatch code/scripts/run_create_embeddings.sh 64 strong_effect "$STUDY_DIR" "$EMBEDDINGS_DIR"
 ```
 
 Here, `STUDY_DIR` is the scenario directory containing `study.csv` (or
 `images/study.csv`). `EMBEDDINGS_DIR` is the exact destination for the CSVs.
+For the original Detection layout, set `STUDY_DIR` to
+`Detection/rad10_no_drift_white_spots_images_resized/strong_effect` or the
+corresponding `no_effect` directory. The loader uses the manifest's filenames
+and reads the images from `STUDY_DIR/1`. To verify all trial counts and
+referenced files before submission, run:
+
+```bash
+python -B code/scripts/prepare_cluster_simulation.py strong_effect "$STUDY_DIR" --check-existing
+```
+
 Use `1` for the linear 1D autoencoder and choose a separate destination. The
 array has ten tasks with up to four running at once. Each task uses its
 zero-based array index to select a block. Both models read the same
@@ -105,7 +117,7 @@ one scenario first. This writes a new `study.csv` with paths to the original
 images. The converter maps `H0` to `no_effect` and `H1` to `strong_effect`.
 
 ```bash
-"$PYTHON_BIN" -B code/scripts/prepare_cluster_simulation.py strong_effect \
+python -B code/scripts/prepare_cluster_simulation.py strong_effect \
   "$TRAJECTORIES_ROOT" "$STUDY_DIR" --radius rad10
 ```
 
