@@ -8,7 +8,7 @@
 #SBATCH --mem=8G
 #SBATCH --time=08:00:00
 #SBATCH --export=ALL
-#SBATCH --output=simulation-ae-tests-%j.log
+#SBATCH --output=logs/%j.log
 
 set -euo pipefail
 
@@ -30,8 +30,7 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
 export MKL_NUM_THREADS="$OMP_NUM_THREADS"
 
-# Run directly in the single-task batch allocation to avoid a separate Slurm job step.
-exec python -B -u "$PROJECT_DIR/code/scripts/cluster_simulation_tests.py" \
+srun --cpu-bind=none python -B -u "$PROJECT_DIR/code/scripts/cluster_simulation_tests.py" \
     "$DIMENSION" \
     "$SCENARIO" \
     "$EMBEDDINGS_DIR" \

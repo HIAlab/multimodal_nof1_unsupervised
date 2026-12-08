@@ -10,7 +10,7 @@
 #SBATCH --time=16:00:00
 #SBATCH --array=0-9%4
 #SBATCH --export=ALL
-#SBATCH --output=simulation-ae-embeddings-%A_%a.log
+#SBATCH --output=logs/%A_%a.log
 
 set -euo pipefail
 
@@ -48,8 +48,7 @@ case "$DIMENSION" in
         ;;
 esac
 
-# Run directly in the single-task batch allocation to avoid a separate Slurm job step.
-exec python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
+srun --cpu-bind=none python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
     --config sim \
     --study-dir "$STUDY_DIR" \
     --output-dir "$OUTPUT_DIR" \

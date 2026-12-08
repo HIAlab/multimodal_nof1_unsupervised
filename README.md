@@ -68,6 +68,7 @@ Activate your Conda environment before submitting jobs so Slurm inherits its
 
 ```bash
 conda activate YOUR_ENV
+mkdir -p logs
 sbatch code/scripts/run_create_embeddings.sh 64 strong_effect "$STUDY_DIR" "$EMBEDDINGS_DIR"
 ```
 
