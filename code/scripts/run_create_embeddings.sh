@@ -2,12 +2,12 @@
 #SBATCH --job-name=simulation-ae-embeddings
 #SBATCH --mail-type=END,FAIL
 #SBATCH --mail-user=juliana.schneider@hpi.de
-#SBATCH --partition=gpu
+#SBATCH --partition=pot-hpi-cpu-batch
+#SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-#SBATCH --gpus=1
-#SBATCH --time=08:00:00
+#SBATCH --time=16:00:00
 #SBATCH --array=0-9%4
 #SBATCH --export=ALL
 #SBATCH --output=simulation-ae-embeddings-%A_%a.log

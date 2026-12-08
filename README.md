@@ -71,6 +71,10 @@ conda activate YOUR_ENV
 sbatch code/scripts/run_create_embeddings.sh 64 strong_effect "$STUDY_DIR" "$EMBEDDINGS_DIR"
 ```
 
+The embedding job defaults to the HPI SCI CPU partition `pot-hpi-cpu-batch`.
+To request a GPU, add `--partition=gpu-batch --gpus=1` before the script
+name in the `sbatch` command.
+
 Here, `STUDY_DIR` is the scenario directory containing `study.csv` (or
 `images/study.csv`). `EMBEDDINGS_DIR` is the exact destination for the CSVs.
 For the original Detection layout, set `STUDY_DIR` to
