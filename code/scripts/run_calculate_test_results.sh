@@ -26,6 +26,15 @@ EMBEDDINGS_DIR=$3
 OUTPUT_DIR=$4
 shift 4
 
+if [[ -n "${CONDA_ENV:-}" ]]; then
+    # Activate on the compute node so submission also works from the login node.
+    set +u
+    source "$HOME/conda3/etc/profile.d/conda.sh"
+    conda activate "$CONDA_ENV"
+    set -u
+fi
+printf 'Python: %s\n' "$(command -v python)"
+
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
 export MKL_NUM_THREADS="$OMP_NUM_THREADS"
