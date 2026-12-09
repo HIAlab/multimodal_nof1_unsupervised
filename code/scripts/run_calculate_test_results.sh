@@ -26,20 +26,21 @@ EMBEDDINGS_DIR=$3
 OUTPUT_DIR=$4
 shift 4
 
-if [[ -n "${CONDA_ENV:-}" ]]; then
+if [[ -n "${CONDA_ENV:-}" || -z "${CONDA_PREFIX:-}" ]]; then
     # Activate on the compute node so submission also works from the login node.
     set +u
     source "$HOME/conda3/etc/profile.d/conda.sh"
-    conda activate "$CONDA_ENV"
+    conda activate "${CONDA_ENV:-miss_adapt_pymc_env}"
     set -u
 fi
-printf 'Python: %s\n' "$(command -v python)"
+printf 'Python: %s/bin/python\n' "$CONDA_PREFIX"
 
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
 export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
 export MKL_NUM_THREADS="$OMP_NUM_THREADS"
 
-srun --cpu-bind=none python -B -u "$PROJECT_DIR/code/scripts/cluster_simulation_tests.py" \
+srun --ntasks=1 --cpus-per-task="$OMP_NUM_THREADS" --cpu-bind=none \
+    "$CONDA_PREFIX/bin/python" -B -u "$PROJECT_DIR/code/scripts/cluster_simulation_tests.py" \
     "$DIMENSION" \
     "$SCENARIO" \
     "$EMBEDDINGS_DIR" \
