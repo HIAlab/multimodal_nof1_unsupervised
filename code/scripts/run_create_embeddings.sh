@@ -48,7 +48,17 @@ case "$DIMENSION" in
         ;;
 esac
 
-srun --cpu-bind=none python -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
+if [[ -n "${CONDA_ENV:-}" || -z "${CONDA_PREFIX:-}" ]]; then
+    # Activate on the compute node so submission also works from the login node.
+    set +u
+    source "$HOME/conda3/etc/profile.d/conda.sh"
+    conda activate "${CONDA_ENV:-miss_adapt_pymc_env}"
+    set -u
+fi
+printf 'Python: %s/bin/python\n' "$CONDA_PREFIX"
+
+srun --ntasks=1 --cpus-per-task="$OMP_NUM_THREADS" --cpu-bind=none \
+    "$CONDA_PREFIX/bin/python" -B -u "$PROJECT_DIR/$EMBEDDINGS_SCRIPT" \
     --config sim \
     --study-dir "$STUDY_DIR" \
     --output-dir "$OUTPUT_DIR" \
